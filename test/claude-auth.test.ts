@@ -53,6 +53,21 @@ describe("CLIProxyAPI Claude request shaping", () => {
 		expect(shapedInput).toContain("User-provided context remains intact.");
 	});
 
+	it("still shapes updates when system instructions already contain a billing header", () => {
+		const header = "x-anthropic-billing-header: cc_version=2.1.323.abc;";
+		const request = {
+			instructions: "",
+			input: [
+				{
+					role: "developer",
+					content: `${header}\n\nUpdated system prompt section "docs":\n\n<docs>\nPi documentation (read only when the user asks about the harness itself.\n</docs>`,
+				},
+			],
+		};
+		const shaped = shapeCliProxyClaudePayload(request, model("cliproxyapi", "claude"));
+		expect(shaped.input).toEqual([{ role: "developer", content: header }]);
+	});
+
 	it("shapes mid-conversation system updates and drops removed Pi docs", () => {
 		const request = {
 			instructions: "",

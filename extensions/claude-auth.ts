@@ -44,7 +44,7 @@ function billingHeader(userText: string): string | undefined {
 type CodexRequestPayload = Record<string, unknown>;
 
 function shapePiPrompt(text: string): string | undefined {
-	if (!text || text.startsWith(BILLING_MARKER)) return text;
+	if (!text) return text;
 	if (
 		/(?:^|\n\n)(?:Updated system prompt section "[a-z][a-z0-9_-]*":\n\n|Removed system prompt section "[a-z][a-z0-9_-]*"\.)/m.test(
 			text,

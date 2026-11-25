@@ -1,6 +1,6 @@
 {
 	"name": "@izziva/pi-cliproxyapi-anthropic-auth",
-	"version": "1.7.0",
+	"version": "1.7.1",
 	"description": "Pi CLIProxyAPI provider with Claude subscription request shaping",
 	"type": "module",
 	"keywords": [
