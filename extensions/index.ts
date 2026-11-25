@@ -191,8 +191,8 @@ function logInfo(message: string): void {
 	console.info(`[pi-cliproxyapi-provider] ${message}`);
 }
 
-const COMPAT_COORDINATOR_KEY = Symbol.for("pi-cliproxyapi-provider.compat-coordinator");
-export const COMPAT_SOURCE_ID = "pi-cliproxyapi-provider-global";
+const COMPAT_COORDINATOR_KEY = Symbol.for("pi-cliproxyapi-anthropic-auth.compat-coordinator");
+export const COMPAT_SOURCE_ID = "pi-cliproxyapi-anthropic-auth-global";
 
 interface CompatRegistrationEntry {
 	instanceId: string;

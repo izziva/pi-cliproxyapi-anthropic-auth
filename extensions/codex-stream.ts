@@ -21,6 +21,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import type { Api, AssistantMessageEventStream, Context, Model, SimpleStreamOptions } from "@earendil-works/pi-ai";
 import { getPackageDir } from "@earendil-works/pi-coding-agent";
+import { shapeCliProxyClaudePayload } from "./claude-auth.ts";
 import type { FastServiceTier } from "./fast.ts";
 
 export const CLIPROXYAPI_CODEX_API = "cliproxyapi-codex-responses" as const;
@@ -1248,7 +1249,7 @@ function expandCodexCandidateVariants(candidate: string): string[] {
 export function computePatchedModuleCachePath(
 	originalPath: string,
 	patchedSource: string,
-	cacheDir: string = join(tmpdir(), "pi-cliproxyapi-provider"),
+	cacheDir: string = join(tmpdir(), "pi-cliproxyapi-anthropic-auth"),
 ): string {
 	const hash = createHash("sha1")
 		.update("resolved-imports-v2\n")
@@ -1450,7 +1451,7 @@ export async function loadCliproxyCodexStreams(
 			? mod.closeOpenAICodexWebSocketSessions
 			: () => {
 					console.warn(
-						"[pi-cliproxyapi-provider] patched openai-codex-responses module is missing closeOpenAICodexWebSocketSessions export",
+						"[pi-cliproxyapi-anthropic-auth] patched openai-codex-responses module is missing closeOpenAICodexWebSocketSessions export",
 					);
 				};
 
@@ -1479,9 +1480,10 @@ export async function loadCliproxyCodexStreams(
 			if (!effective || typeof effective !== "object" || Array.isArray(effective)) return effective;
 
 			const body = effective as Record<string, unknown>;
+			const claudeShaped = shapeCliProxyClaudePayload(body, payloadModel);
 			// Prefix the final full body before either transport, including WebSocket delta detection.
 			return moveGptInstructionsToInput(
-				nativeMidConvoEffort ? reshapeConfigurationUpdates(body) : body,
+				nativeMidConvoEffort ? reshapeConfigurationUpdates(claudeShaped) : claudeShaped,
 				builtInstructions,
 				supportsTranscript ? undefined : context,
 			);
