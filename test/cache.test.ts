@@ -623,7 +623,7 @@ describe("provider startup cache behavior", () => {
 			saveModelsCache(agentDir, cached, 1);
 
 			const fetchMock = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("network down"));
-			const warnMock = vi.spyOn(console, "warn").mockImplementation(() => {});
+			const warnMock = vi.spyOn(process.stderr, "write").mockReturnValue(true);
 			const { pi } = createPiMock();
 
 			try {
@@ -824,7 +824,7 @@ describe("provider startup cache behavior", () => {
 		});
 	});
 
-	it("does not log to console.warn when upstream catalog omits cached models", async () => {
+	it("does not log to stderr when upstream catalog omits cached models", async () => {
 		await withTempAgentDir(async (agentDir) => {
 			writeConfig(agentDir, { baseUrl: "http://127.0.0.1:8317", apiKey: "key" });
 			const cached = createMappedModels({
@@ -838,7 +838,7 @@ describe("provider startup cache behavior", () => {
 				}
 				return new Response(JSON.stringify({ models: [createCodexModel("active-model")] }), { status: 200 });
 			});
-			const warnMock = vi.spyOn(console, "warn").mockImplementation(() => {});
+			const warnMock = vi.spyOn(process.stderr, "write").mockReturnValue(true);
 			const { pi, emit } = createPiMock();
 			const notify = vi.fn();
 			const ctx = { ui: { notify }, model: { id: "active-model", provider: "cliproxyapi" } };
@@ -970,7 +970,7 @@ describe("provider startup cache behavior", () => {
 				// Dropping gemini produces stale models
 				return new Response(JSON.stringify({ models: [createCodexModel("gpt-4o")] }), { status: 200 });
 			});
-			const warnMock = vi.spyOn(console, "warn").mockImplementation(() => {});
+			const warnMock = vi.spyOn(process.stderr, "write").mockReturnValue(true);
 			const { pi, emit } = createPiMock();
 
 			// Stale context proxy throws when accessing any property
@@ -1026,7 +1026,7 @@ describe("provider startup cache behavior", () => {
 				fetchCount += 1;
 				return new Response(JSON.stringify({ models: [createCodexModel("gpt-4o")] }), { status: 200 });
 			});
-			const warnMock = vi.spyOn(console, "warn").mockImplementation(() => {});
+			const warnMock = vi.spyOn(process.stderr, "write").mockReturnValue(true);
 			const { pi, emit } = createPiMock();
 
 			let piIsStale = false;

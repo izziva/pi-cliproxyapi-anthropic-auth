@@ -151,12 +151,9 @@ export function adaptTranscriptContext(
 	const extractedSystemPrompt = [leadingText, ...sectionParts].filter(Boolean).join("\n\n");
 	const finalSystemPrompt =
 		extractedSystemPrompt || (typeof context.systemPrompt === "string" ? context.systemPrompt : undefined);
-	const finalTools =
-		toolsMap.size > 0
-			? [...toolsMap.values()]
-			: Array.isArray(context.tools) && context.tools.length > 0
-				? context.tools
-				: undefined;
+	let finalTools: unknown[] | undefined;
+	if (toolsMap.size > 0) finalTools = [...toolsMap.values()];
+	else if (Array.isArray(context.tools) && context.tools.length > 0) finalTools = context.tools;
 
 	return {
 		...(context as Record<string, unknown>),
@@ -250,7 +247,7 @@ function moveGptInstructionsToInput(
 	};
 }
 
-export function withServiceTier(payload: unknown, tier: FastServiceTier): unknown {
+export function withServiceTier<T>(payload: T, tier: FastServiceTier): T | { service_tier: FastServiceTier } {
 	if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
 		return payload;
 	}
@@ -404,9 +401,11 @@ export function reshapeConfigurationUpdates<T extends Record<string, unknown>>(b
 	let trailingForwardUpdate: WireInputItemLike | undefined;
 	let trailingForwardIsTrailing = false;
 	const orphanUpdates: Array<{ update: WireInputItemLike; anchorIndex: number }> = [];
+	let lastPertinent: WireInputItemLike | undefined;
 	for (let index = 0; index < items.length; index++) {
 		const item = items[index];
-		const previousPertinent = [...items.slice(0, index)].reverse().find((entry) => isPertinent(entry));
+		const previousPertinent = lastPertinent;
+		if (isPertinent(item)) lastPertinent = item;
 		if (isTurnStart(item) && !(previousPertinent && isTurnStart(previousPertinent))) {
 			turns.push({
 				startIndex: index,
@@ -474,27 +473,26 @@ export function reshapeConfigurationUpdates<T extends Record<string, unknown>>(b
 	const announcementByIndex = new Map<number, WireInputItemLike>();
 	const announcementAfterIndex = new Map<number, WireInputItemLike>();
 	let currentEffort = trackedEffort;
+	let trailingTarget: TurnSegment | undefined;
 	for (const turn of turns) {
-		const effort = turn.update ? effortOf(turn.update) : undefined;
+		if (!turn.answered) trailingTarget = turn;
+		if (!turn.update) continue;
+		const effort = effortOf(turn.update);
 		if (effort !== undefined && effort !== currentEffort) {
 			if (turn.toolContinuation) {
 				// Tool continuations announce right after their full prompt
 				// (tool outputs plus any trailing metadata), the same boundary
 				// the update occupied when first transmitted.
-				const boundaryIndex =
-					turn.promptBoundaryIndex !== -1
-						? turn.promptBoundaryIndex
-						: turn.lastToolOutputIndex !== -1
-							? turn.lastToolOutputIndex
-							: turn.startIndex;
-				announcementAfterIndex.set(boundaryIndex, turn.update!);
+				let boundaryIndex = turn.promptBoundaryIndex;
+				if (boundaryIndex === -1) boundaryIndex = turn.lastToolOutputIndex;
+				if (boundaryIndex === -1) boundaryIndex = turn.startIndex;
+				announcementAfterIndex.set(boundaryIndex, turn.update);
 			} else {
-				announcementByIndex.set(turn.startIndex, turn.update!);
+				announcementByIndex.set(turn.startIndex, turn.update);
 			}
 			currentEffort = effort;
 		}
 	}
-	const trailingTarget = [...turns].reverse().find((turn) => !turn.answered);
 	let trailingAtEnd = false;
 	if (trailingForwardUpdate && trailingForwardIsTrailing) {
 		// The last forward update governs the current (unanswered) turn. The
@@ -1184,12 +1182,10 @@ export function resolveCodexModuleFromNodeEntry(entryPath: string): string | und
 					/join\s*\(\s*(homedir\(\)|process\.env\.HOME\b|process\.env\.USERPROFILE\b)\s*,([^)]*)\)/g,
 				)) {
 					const baseExpr = homeJoinMatch[1] ?? "";
-					const baseHomes =
-						baseExpr === "process.env.USERPROFILE"
-							? [process.env.USERPROFILE || defaultHome]
-							: baseExpr === "process.env.HOME"
-								? [process.env.HOME || defaultHome]
-								: Array.from(new Set([homedir(), defaultHome].filter(Boolean)));
+					let baseHomes: string[];
+					if (baseExpr === "process.env.USERPROFILE") baseHomes = [process.env.USERPROFILE || defaultHome];
+					else if (baseExpr === "process.env.HOME") baseHomes = [process.env.HOME || defaultHome];
+					else baseHomes = Array.from(new Set([homedir(), defaultHome].filter(Boolean)));
 					const argsText = homeJoinMatch[2] ?? "";
 					const segments = [...argsText.matchAll(/["'`]([^"'`\r\n]+)["'`]/g)]
 						.map((m) => m[1]?.trim())
@@ -1450,8 +1446,8 @@ export async function loadCliproxyCodexStreams(
 		typeof mod.closeOpenAICodexWebSocketSessions === "function"
 			? mod.closeOpenAICodexWebSocketSessions
 			: () => {
-					console.warn(
-						"[pi-cliproxyapi-anthropic-auth] patched openai-codex-responses module is missing closeOpenAICodexWebSocketSessions export",
+					process.stderr.write(
+						"[pi-cliproxyapi-anthropic-auth] patched openai-codex-responses module is missing closeOpenAICodexWebSocketSessions export\n",
 					);
 				};
 
@@ -1459,8 +1455,13 @@ export async function loadCliproxyCodexStreams(
 	const adaptContext = (context: Context): Context => adaptContextForModule(context, supportsTranscript);
 
 	const adaptModel = (model: Model<Api>): Model<Api> => {
-		const compat = model.compat as unknown as { supportsMidConvoEffort?: boolean } | undefined;
-		if (supportsConfigurationUpdate || compat?.supportsMidConvoEffort !== true) {
+		const compat = model.compat;
+		if (
+			supportsConfigurationUpdate ||
+			!compat ||
+			!("supportsMidConvoEffort" in compat) ||
+			compat.supportsMidConvoEffort !== true
+		) {
 			return model;
 		}
 		return { ...model, compat: { ...compat, supportsMidConvoEffort: false } } as Model<Api>;

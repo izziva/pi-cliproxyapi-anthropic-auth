@@ -75,6 +75,8 @@ function installFooterPatch(controller: FastFooterController): void {
 			controllers: new Set(),
 			originalRender,
 			patchedRender(this: FooterComponent, width: number): string[] {
+				// SAFETY: this method replaces FooterComponent.render on its prototype. The session
+				// is private in Pi's types; the renderer handles its absence at runtime.
 				const footer = this as unknown as FooterComponentLike;
 				const session = footer.session;
 				const model = session?.state.model;

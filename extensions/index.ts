@@ -184,7 +184,7 @@ class ModelRefreshCoordinator {
 }
 
 function logWarn(message: string): void {
-	console.warn(`[pi-cliproxyapi-provider] ${message}`);
+	process.stderr.write(`[pi-cliproxyapi-provider] ${message}\n`);
 }
 
 function logInfo(message: string): void {
@@ -206,11 +206,9 @@ interface CompatCoordinator {
 }
 
 function getCompatCoordinator(): CompatCoordinator {
-	const globalState = globalThis as unknown as { [COMPAT_COORDINATOR_KEY]?: CompatCoordinator };
-	if (!globalState[COMPAT_COORDINATOR_KEY]) {
-		globalState[COMPAT_COORDINATOR_KEY] = { stack: [] };
-	}
-	return globalState[COMPAT_COORDINATOR_KEY]!;
+	const globalState = globalThis as typeof globalThis & { [COMPAT_COORDINATOR_KEY]?: CompatCoordinator };
+	globalState[COMPAT_COORDINATOR_KEY] ??= { stack: [] };
+	return globalState[COMPAT_COORDINATOR_KEY];
 }
 
 export function resetCompatCoordinator(): void {
@@ -265,7 +263,7 @@ function resolveDefaultBaseUrl(agentDir: string, providerId: string): string {
 		logWarn(`failed to read auth.json: ${err.message}`);
 	}
 
-	return firstNonEmpty(process.env.CLIPROXYAPI_BASE_URL, fileBaseUrl, authBaseUrl, DEFAULT_BASE_URL)!;
+	return firstNonEmpty(process.env.CLIPROXYAPI_BASE_URL, fileBaseUrl, authBaseUrl) ?? DEFAULT_BASE_URL;
 }
 
 async function promptConnection(
@@ -279,7 +277,7 @@ async function promptConnection(
 		placeholder: defaults.baseUrl,
 		allowEmpty: true,
 	});
-	const baseUrlInput = firstNonEmpty(baseUrlRaw, defaults.baseUrl)!;
+	const baseUrlInput = firstNonEmpty(baseUrlRaw) ?? defaults.baseUrl;
 
 	// Validate early so users get a clear error before typing the API key.
 	resolveEndpoints(baseUrlInput);

@@ -2,7 +2,7 @@
 
 Pi extension combining the [CLIProxyAPI provider](https://github.com/router-for-me/pi-cliproxyapi-provider) with Claude request shaping inspired by [pi-anthropic-auth](https://github.com/gotgenes/pi-anthropic-auth). Claude compatibility is enabled only for models registered under provider `cliproxyapi` whose model ID contains `claude` (case-insensitive). Other providers and CLIProxyAPI models pass through unchanged.
 
-The extension adds the Claude Code billing identity to the Codex-shaped `instructions` field sent to CLIProxyAPI. CLIProxyAPI remains responsible for upstream authentication and protocol translation; this package does not log into Anthropic directly.
+For matching Claude models, the extension ports pi-anthropic-auth's request transformations to CLIProxyAPI's Codex-shaped payload: it shapes Pi's default system prompt and mid-conversation section updates, removes Pi-only docs and tools filler, applies the known classifier text replacement, and adds the Claude Code billing identity. CLIProxyAPI remains responsible for upstream authentication and protocol translation; this package does not log into Anthropic directly.
 
 ## What it does
 
@@ -15,7 +15,9 @@ The extension adds the Claude Code billing identity to the Codex-shaped `instruc
 7. Caches the model catalog in `~/.pi/agent/cliproxyapi-models.json`, refreshes it in the background on startup, and provides `/cliproxyapi-refresh` to force a refresh.
 8. In interactive TUI sessions, shows footer elapsed time during runs and a TPS / token usage toast when the agent settles.
 9. After compaction, closes the reused Codex WebSocket for that session so CLIProxyAPI's server-side context resets with the compacted client messages.
-10. Adds the Anthropic Claude Code billing identity only to CLIProxyAPI Claude model requests with a user prompt; it does not alter non-Claude models or other providers.
+10. Applies Claude request transformations only to CLIProxyAPI model IDs containing `claude`; all other models and providers pass through unchanged.
+
+The billing header uses Claude Code version `2.1.323` by default. Set `PI_ANTHROPIC_AUTH_CLAUDE_CODE_VERSION` to a bare `X.Y.Z` value to override it, matching `pi-anthropic-auth`.
 
 ## Install
 
