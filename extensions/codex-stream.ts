@@ -14,7 +14,16 @@
  */
 
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	realpathSync,
+	rmSync,
+	statSync,
+	writeFileSync,
+} from "node:fs";
 import { createRequire, isBuiltin } from "node:module";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -1423,18 +1432,21 @@ export async function loadCliproxyCodexStreams(
 	const supportsConfigurationUpdate = sharedSupportsConfigurationUpdate(sharedSource);
 	const patched = patchCodexSource(originalSource, providerIds, { supportsConfigurationUpdate });
 
-	const outPath = computePatchedModuleCachePath(originalPath, patched);
-	const cacheDir = dirname(outPath);
-	mkdirSync(cacheDir, { recursive: true });
-	if (!existsSync(outPath)) {
-		writePatchedModuleCache(outPath, patched, originalPath);
-	}
-
-	const mod = (await import(pathToFileURL(outPath).href)) as {
+	// One directory per session load avoids reusing a shared /tmp path owned or locked by another process.
+	// The patched module has no dynamic imports, so the file can be removed once loaded.
+	const cacheDir = mkdtempSync(join(tmpdir(), "pi-cliproxyapi-anthropic-auth-"));
+	let mod: {
 		streamSimple: CliproxyCodexStreamSimple;
 		stream: CliproxyCodexStreamSimple;
 		closeOpenAICodexWebSocketSessions?: CloseCodexWebSocketSessions;
 	};
+	try {
+		const outPath = computePatchedModuleCachePath(originalPath, patched, cacheDir);
+		writePatchedModuleCache(outPath, patched, originalPath);
+		mod = await import(pathToFileURL(outPath).href);
+	} finally {
+		rmSync(cacheDir, { recursive: true, force: true });
+	}
 
 	if (typeof mod.streamSimple !== "function" || typeof mod.stream !== "function") {
 		throw new Error("patched openai-codex-responses module missing streamSimple/stream exports");
