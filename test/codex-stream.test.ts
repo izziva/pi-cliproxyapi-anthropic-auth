@@ -1634,3 +1634,90 @@ describe("loadCliproxyCodexStreams", () => {
 		expect(streams.api).toBe("cliproxyapi-codex-responses");
 	});
 });
+
+function cannedAnthropicFetch(captured: (CapturedRequest & { headers: Headers })[]): typeof fetch {
+	return async (input, init) => {
+		const request = input instanceof Request ? input : undefined;
+		const rawBody = init?.body ?? (request ? await request.text() : undefined);
+		captured.push({
+			url: String(request?.url ?? input),
+			headers: new Headers(init?.headers ?? request?.headers),
+			body: JSON.parse(typeof rawBody === "string" ? rawBody : "{}"),
+		});
+		const events = [
+			{ type: "message_start", message: { id: "msg_1", usage: { input_tokens: 5, output_tokens: 0 } } },
+			{ type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
+			{ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "claude reply" } },
+			{ type: "content_block_stop", index: 0 },
+			{ type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 3 } },
+			{ type: "message_stop" },
+		];
+		const payload = events.map((event) => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join("");
+		return new Response(payload, { status: 200, headers: { "content-type": "text/event-stream" } });
+	};
+}
+
+describe("Claude model dispatch", () => {
+	const claudeModel = (): any => ({
+		...midConvoModel(true),
+		id: "claude-haiku-5-5",
+		baseUrl: "http://127.0.0.1:8317/backend-api/",
+	});
+
+	it.each([
+		"stream",
+		"streamSimple",
+		"rawStream",
+		"rawStreamSimple",
+	] as const)("routes Claude models through %s to {root}/v1/messages with Claude shaping", async (method) => {
+		const streams = await loadCliproxyCodexStreams(["cliproxyapi"], { resolveServiceTier: () => "priority" });
+		const captured: (CapturedRequest & { headers: Headers })[] = [];
+		let hookModel: any;
+		const result = await streams[method](
+			claudeModel(),
+			{ systemPrompt: "Be brief.", messages: [userMessage("hello world")] },
+			{
+				apiKey: "sk-test",
+				fetch: cannedAnthropicFetch(captured),
+				onPayload: (_payload, payloadModel) => {
+					hookModel = payloadModel;
+				},
+			},
+		).result();
+
+		expect(result.errorMessage).toBeUndefined();
+		expect(result.content).toEqual([{ type: "text", text: "claude reply" }]);
+		// Assistant messages carry the api that produced them so Claude history replays as same-model.
+		expect(result.api).toBe("anthropic-messages");
+		expect(hookModel).toMatchObject({ api: "anthropic-messages", baseUrl: "http://127.0.0.1:8317" });
+		expect(captured).toHaveLength(1);
+		expect(captured[0].url).toBe("http://127.0.0.1:8317/v1/messages?beta=true");
+		expect(captured[0].headers.get("x-api-key")).toBe("sk-test");
+		const { body } = captured[0];
+		expect(body.model).toBe("claude-haiku-5-5");
+		expect(body.system[0].text).toMatch(/^x-anthropic-billing-header: cc_version=/);
+		expect(body.system[1].text).toBe("Be brief.");
+		// Codex-only fields never reach the Anthropic request.
+		expect(body).not.toHaveProperty("service_tier");
+		expect(body).not.toHaveProperty("input");
+		expect(body).not.toHaveProperty("instructions");
+	});
+
+	it("keeps GPT models on the Codex Responses path", async () => {
+		const streams = await loadCliproxyCodexStreams();
+		const captured: CapturedRequest[] = [];
+		const result = await streams
+			.streamSimple(
+				midConvoModel(false),
+				{ messages: [userMessage("question")] },
+				{ apiKey: "sk-test", transport: "sse", fetch: cannedSseFetch(captured), sessionId: "gpt-dispatch" },
+			)
+			.result();
+
+		expect(result.errorMessage).toBeUndefined();
+		expect(result.api).toBe("cliproxyapi-codex-responses");
+		expect(captured).toHaveLength(1);
+		expect(captured[0].url).toContain("/codex/responses");
+		expect(captured[0].body.model).toBe("gpt-6-sol");
+	});
+});

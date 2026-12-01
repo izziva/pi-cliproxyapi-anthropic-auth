@@ -40,8 +40,12 @@ function billingHeader(userText: string): string | undefined {
 	return `${BILLING_MARKER} cc_version=${version}.${suffix}; cc_entrypoint=sdk-cli; cch=${cch};`;
 }
 
-/** Applies Claude subscription identity to CLIProxyAPI's Codex-shaped request. */
-type CodexRequestPayload = Record<string, unknown>;
+/** Applies Claude subscription identity to CLIProxyAPI's Anthropic Messages request. */
+type MessagesRequestPayload = Record<string, unknown>;
+
+export function isClaudeModelId(id: string): boolean {
+	return id.toLowerCase().includes("claude");
+}
 
 function shapePiPrompt(text: string): string | undefined {
 	if (!text) return text;
@@ -54,6 +58,30 @@ function shapePiPrompt(text: string): string | undefined {
 	}
 	if (!PI_DEFAULT_PROMPT_PREFIXES.some((prefix) => text.includes(prefix))) return text;
 	return shapeAnthropicOAuthSystemPrompt(text);
+}
+
+/** Shapes text blocks and returns the same array when nothing changed. */
+function shapeTextBlocks(blocks: unknown[]): unknown[] {
+	let changed = false;
+	const shaped: unknown[] = [];
+	for (const block of blocks) {
+		if (
+			!isRecord(block) ||
+			(block.type !== "input_text" && block.type !== "text") ||
+			typeof block.text !== "string"
+		) {
+			shaped.push(block);
+			continue;
+		}
+		const text = shapePiPrompt(block.text);
+		if (text === undefined) {
+			changed = true;
+			continue;
+		}
+		shaped.push(text === block.text ? block : { ...block, text });
+		changed ||= text !== block.text;
+	}
+	return changed ? shaped : blocks;
 }
 
 function shapeInputSystemMessages(input: unknown[]): unknown[] {
@@ -80,25 +108,8 @@ function shapeInputSystemMessages(input: unknown[]): unknown[] {
 			shapedItems.push(item);
 			continue;
 		}
-		let contentChanged = false;
-		const content: unknown[] = [];
-		for (const block of item.content) {
-			if (
-				!isRecord(block) ||
-				(block.type !== "input_text" && block.type !== "text") ||
-				typeof block.text !== "string"
-			) {
-				content.push(block);
-				continue;
-			}
-			const text = shapePiPrompt(block.text);
-			if (text === undefined) {
-				contentChanged = true;
-				continue;
-			}
-			content.push(text === block.text ? block : { ...block, text });
-			contentChanged ||= text !== block.text;
-		}
+		const content = shapeTextBlocks(item.content);
+		const contentChanged = content !== item.content;
 		if (contentChanged && content.length === 0 && item.output_config === undefined && item.reasoning === undefined) {
 			changed = true;
 			continue;
@@ -109,19 +120,22 @@ function shapeInputSystemMessages(input: unknown[]): unknown[] {
 	return changed ? shapedItems : input;
 }
 
-export function shapeCliProxyClaudePayload(payload: CodexRequestPayload, model: Model<Api>): CodexRequestPayload {
-	if (model.provider.toLowerCase() !== "cliproxyapi" || !model.id.toLowerCase().includes("claude")) {
-		return payload;
-	}
-	const instructions = typeof payload.instructions === "string" ? payload.instructions : "";
-	const shapedInstructions = shapePiPrompt(instructions);
-	const input = Array.isArray(payload.input) ? shapeInputSystemMessages(payload.input) : payload.input;
-	const shapedPayload =
-		shapedInstructions === instructions && input === payload.input
-			? payload
-			: { ...payload, instructions: shapedInstructions, input };
-	if (instructions.includes(BILLING_MARKER)) return shapedPayload;
-	const header = billingHeader(firstUserText(input));
-	if (!header) return shapedPayload;
-	return { ...shapedPayload, instructions: `${header}\n\n${shapedInstructions}`.trimEnd() };
+export function shapeCliProxyClaudePayload(payload: MessagesRequestPayload, model: Model<Api>): MessagesRequestPayload {
+	if (model.provider.toLowerCase() !== "cliproxyapi" || !isClaudeModelId(model.id)) return payload;
+	const original =
+		typeof payload.system === "string"
+			? [{ type: "text", text: payload.system }]
+			: Array.isArray(payload.system)
+				? payload.system
+				: [];
+	const shapedSystem = shapeTextBlocks(original);
+	// Mid-conversation updates are collapsed into `system` unless the model keeps native system messages.
+	const messages = Array.isArray(payload.messages) ? shapeInputSystemMessages(payload.messages) : payload.messages;
+	const hasHeader = shapedSystem.some(
+		(block) => isRecord(block) && typeof block.text === "string" && block.text.includes(BILLING_MARKER),
+	);
+	const header = hasHeader ? undefined : billingHeader(firstUserText(messages));
+	if (shapedSystem === original && messages === payload.messages && !header) return payload;
+	const system = header ? [{ type: "text", text: header }, ...shapedSystem] : shapedSystem;
+	return { ...payload, system, messages };
 }

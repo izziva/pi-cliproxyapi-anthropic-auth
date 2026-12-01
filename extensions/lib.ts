@@ -195,6 +195,7 @@ export function resolveEndpoints(baseUrlInput: string): {
 	inferenceBaseUrl: string;
 	modelsUrl: string;
 	rootOrigin: string;
+	rootBaseUrl: string;
 } {
 	let raw = baseUrlInput.trim();
 	if (!raw) {
@@ -226,6 +227,7 @@ export function resolveEndpoints(baseUrlInput: string): {
 		inferenceBaseUrl,
 		modelsUrl,
 		rootOrigin: url.origin,
+		rootBaseUrl: `${url.origin}${rootPath}`,
 	};
 }
 

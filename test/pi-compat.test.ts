@@ -348,6 +348,41 @@ describe("pi 0.82.0 compatibility", () => {
 		});
 	});
 
+	it("routes Claude models through the compat dispatcher to Anthropic Messages without service tiers", async () => {
+		await withTempAgentDir(async () => {
+			const { pi } = createPiMock(new Map());
+			await providerExtension(pi);
+
+			const claudeModel = {
+				id: "claude-haiku-5-5",
+				provider: "cliproxyapi",
+				api: "cliproxyapi-codex-responses" as Api,
+				baseUrl: "http://127.0.0.1:8317/backend-api/",
+				input: ["text"],
+				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+				contextWindow: 200000,
+				maxTokens: 8192,
+			} as unknown as Model<Api>;
+			let requestUrl = "";
+			let requestBody: Record<string, unknown> = {};
+			const fetchStub = (async (input: string | URL | Request, init?: RequestInit) => {
+				requestUrl = String(input instanceof Request ? input.url : input);
+				requestBody = JSON.parse(String(init?.body ?? "{}"));
+				return new Response("{}", { status: 500 });
+			}) as typeof fetch;
+
+			await streamSimple(claudeModel, { messages: [{ role: "user", content: "hello", timestamp: 1 }] }, {
+				apiKey: "sk-test",
+				fetch: fetchStub,
+				serviceTier: "priority",
+			} as SimpleStreamOptions).result();
+
+			expect(requestUrl).toBe("http://127.0.0.1:8317/v1/messages?beta=true");
+			expect(requestBody).not.toHaveProperty("service_tier");
+			expect(JSON.stringify(requestBody.system)).toContain("x-anthropic-billing-header:");
+		});
+	});
+
 	it("keeps compat dispatcher isolated from foreground proactive compaction state", async () => {
 		await withTempAgentDir(async (agentDir) => {
 			writeFileSync(

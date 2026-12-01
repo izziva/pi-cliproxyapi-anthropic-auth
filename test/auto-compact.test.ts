@@ -126,6 +126,22 @@ describe("proactive compaction controller", () => {
 		return { ctx, handlers, model, wrapped, baseResult, settingsPath, closeWebSocketSessions, sessionId, controller };
 	}
 
+	it("does not reset the Codex WebSocket for Claude models", async () => {
+		const { ctx, handlers, model, wrapped, closeWebSocketSessions, sessionId } = setup();
+		const claude = { ...model, id: "claude-haiku-5-5" } as Model<Api>;
+		await handlers.get("turn_end")?.(
+			{ message: { ...assistantMessage(THRESHOLD + 1), model: claude.id }, toolResults: [{}] },
+			{
+				...ctx,
+				model: claude,
+			} as ExtensionContext,
+		);
+
+		const error = await wrapped(claude, { messages: [] }, { sessionId }).result();
+		expect(error.stopReason).toBe("error");
+		expect(closeWebSocketSessions).not.toHaveBeenCalled();
+	});
+
 	it("injects one overflow before the next provider request", async () => {
 		const { ctx, handlers, model, wrapped, baseResult, closeWebSocketSessions, sessionId } = setup();
 		await handlers.get("turn_end")?.({ message: assistantMessage(THRESHOLD + 1), toolResults: [{}] }, ctx);

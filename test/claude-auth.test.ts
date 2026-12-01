@@ -6,25 +6,40 @@ function model(provider: string, id: string): Model<Api> {
 	return { provider, id } as Model<Api>;
 }
 
-describe("CLIProxyAPI Claude request shaping", () => {
-	it("adds the billing identity only to CLIProxyAPI Claude models", () => {
-		const request = { instructions: "system prompt", input: [{ role: "user", content: "hello world" }] };
+const PI_DOCS_UPDATE =
+	'Updated system prompt section "docs":\n\n<docs>\nPi documentation (read only when the user asks about the harness itself.\n</docs>';
+
+describe("CLIProxyAPI Claude Messages request shaping", () => {
+	it("adds the billing identity as the first system block only for CLIProxyAPI Claude models", () => {
+		const request = { system: "system prompt", messages: [{ role: "user", content: "hello world" }] };
 		const shaped = shapeCliProxyClaudePayload(request, model("cliproxyapi", "vendor/Claude-Sonnet"));
-		expect(shaped.instructions).toContain("x-anthropic-billing-header:");
-		expect(shaped.instructions).toContain("cc_entrypoint=sdk-cli;");
-		expect(shaped.instructions).toContain("system prompt");
+		const system = shaped.system as Array<{ type: string; text: string }>;
+		expect(system).toHaveLength(2);
+		expect(system[0].type).toBe("text");
+		expect(system[0].text).toMatch(/^x-anthropic-billing-header: cc_version=2\.1\.323\.[0-9a-f]{3}; /);
+		expect(system[0].text).toContain("cc_entrypoint=sdk-cli;");
+		expect(system[1]).toEqual({ type: "text", text: "system prompt" });
+		expect(shaped.messages).toBe(request.messages);
 		expect(shapeCliProxyClaudePayload(request, model("other", "claude-sonnet"))).toBe(request);
 		expect(shapeCliProxyClaudePayload(request, model("cliproxyapi", "gpt-5"))).toBe(request);
 	});
 
-	it("supports Responses API text blocks and does not duplicate the header", () => {
+	it("supports text-block system arrays, keeps cache_control, and does not duplicate the header", () => {
 		const request = {
-			instructions: "",
-			input: [{ role: "user", content: [{ type: "input_text", text: "hello world" }] }],
+			system: [{ type: "text", text: "system prompt", cache_control: { type: "ephemeral" } }],
+			messages: [{ role: "user", content: [{ type: "text", text: "hello world" }] }],
 		};
 		const shaped = shapeCliProxyClaudePayload(request, model("cliproxyapi", "claude"));
-		expect(shaped.instructions).toMatch(/^x-anthropic-billing-header:/);
+		const system = shaped.system as Array<{ text: string }>;
+		expect(system[0].text).toMatch(/^x-anthropic-billing-header:/);
+		expect(system[1]).toEqual(request.system[0]);
 		expect(shapeCliProxyClaudePayload(shaped, model("cliproxyapi", "claude"))).toBe(shaped);
+	});
+
+	it("creates the system array when the request has none", () => {
+		const request = { messages: [{ role: "user", content: "hello" }] };
+		const shaped = shapeCliProxyClaudePayload(request, model("cliproxyapi", "claude"));
+		expect(shaped.system).toEqual([{ type: "text", text: expect.stringMatching(/^x-anthropic-billing-header:/) }]);
 	});
 
 	it("matches pi-anthropic-auth prompt shaping for the default Pi prompt", () => {
@@ -36,70 +51,59 @@ describe("CLIProxyAPI Claude request shaping", () => {
 			"<docs>\nPi documentation (read only when the user asks about the harness itself.\n</docs>",
 			"<project_context>\nUser-provided context remains intact.\n</project_context>",
 		].join("\n\n");
-		const request = {
-			instructions: "",
-			input: [
-				{ role: "developer", content: prompt },
-				{ role: "user", content: "hello" },
-			],
-		};
+		const request = { system: [{ type: "text", text: prompt }], messages: [{ role: "user", content: "hello" }] };
 		const shaped = shapeCliProxyClaudePayload(request, model("cliproxyapi", "claude-haiku-5-5"));
-		const shapedInput = JSON.stringify(shaped.input);
-		expect(shapedInput).toContain("You are an expert coding assistant.");
-		expect(shapedInput).toContain("Keep actual tool descriptions.");
-		expect(shapedInput).not.toContain("Additional tools may be available.");
-		expect(shapedInput).not.toContain("Pi documentation (read only");
-		expect(shapedInput).toContain("Environment context you are running in:");
-		expect(shapedInput).toContain("User-provided context remains intact.");
+		const shapedSystem = JSON.stringify(shaped.system);
+		expect(shapedSystem).toContain("You are an expert coding assistant.");
+		expect(shapedSystem).toContain("Keep actual tool descriptions.");
+		expect(shapedSystem).not.toContain("Additional tools may be available.");
+		expect(shapedSystem).not.toContain("Pi documentation (read only");
+		expect(shapedSystem).toContain("Environment context you are running in:");
+		expect(shapedSystem).toContain("User-provided context remains intact.");
 	});
 
-	it("still shapes updates when system instructions already contain a billing header", () => {
+	it("still shapes updates when the system already contains a billing header", () => {
 		const header = "x-anthropic-billing-header: cc_version=2.1.323.abc;";
 		const request = {
-			instructions: "",
-			input: [
-				{
-					role: "developer",
-					content: `${header}\n\nUpdated system prompt section "docs":\n\n<docs>\nPi documentation (read only when the user asks about the harness itself.\n</docs>`,
-				},
-			],
+			system: [{ type: "text", text: `${header}\n\n${PI_DOCS_UPDATE}` }],
+			messages: [{ role: "user", content: "hello" }],
 		};
 		const shaped = shapeCliProxyClaudePayload(request, model("cliproxyapi", "claude"));
-		expect(shaped.input).toEqual([{ role: "developer", content: header }]);
+		expect(shaped.system).toEqual([{ type: "text", text: header }]);
 	});
 
-	it("shapes mid-conversation system updates and drops removed Pi docs", () => {
+	it("shapes native mid-conversation system messages and drops removed Pi docs", () => {
 		const request = {
-			instructions: "",
-			input: [
+			system: "x-anthropic-billing-header: cc_version=2.1.323.abc;",
+			messages: [
+				{ role: "system", content: [{ type: "text", text: PI_DOCS_UPDATE }] },
 				{
-					role: "developer",
-					content:
-						'Updated system prompt section "docs":\n\n<docs>\nPi documentation (read only when the user asks about the harness itself.\n</docs>',
-				},
-				{
-					role: "developer",
-					content:
-						'Updated system prompt section "tools":\n\n<tools>\nActual tools.\n\nAdditional tools may be available.\n</tools>',
+					role: "system",
+					content: [
+						{
+							type: "text",
+							text: 'Updated system prompt section "tools":\n\n<tools>\nActual tools.\n\nAdditional tools may be available.\n</tools>',
+						},
+					],
 				},
 				{ role: "user", content: "hello" },
 			],
 		};
 		const shaped = shapeCliProxyClaudePayload(request, model("cliproxyapi", "claude-haiku-5-5"));
-		expect(shaped.input).toHaveLength(2);
-		const shapedInput = JSON.stringify(shaped.input);
-		expect(shapedInput).toContain("Actual tools.");
-		expect(shapedInput).not.toContain("Additional tools may be available.");
-		expect(shapedInput).not.toContain("Pi documentation (read only");
+		expect(shaped.messages).toHaveLength(2);
+		const shapedMessages = JSON.stringify(shaped.messages);
+		expect(shapedMessages).toContain("Actual tools.");
+		expect(shapedMessages).not.toContain("Additional tools may be available.");
+		expect(shapedMessages).not.toContain("Pi documentation (read only");
 	});
 
 	it("honors the Claude Code version override and rejects malformed values", () => {
 		const name = "PI_ANTHROPIC_AUTH_CLAUDE_CODE_VERSION";
 		const previous = process.env[name];
-		const request = { instructions: "", input: [{ role: "user", content: "hello" }] };
+		const request = { system: "", messages: [{ role: "user", content: "hello" }] };
 		try {
 			process.env[name] = "2.1.999";
-			expect(shapeCliProxyClaudePayload(request, model("cliproxyapi", "claude")).instructions).toContain(
+			expect(JSON.stringify(shapeCliProxyClaudePayload(request, model("cliproxyapi", "claude")).system)).toContain(
 				"cc_version=2.1.999.",
 			);
 			process.env[name] = "latest";
@@ -113,7 +117,7 @@ describe("CLIProxyAPI Claude request shaping", () => {
 	});
 
 	it("leaves requests without user text unchanged", () => {
-		const request = { instructions: "system", input: [] };
+		const request = { system: "system", messages: [] };
 		expect(shapeCliProxyClaudePayload(request, model("cliproxyapi", "claude"))).toBe(request);
 	});
 });

@@ -30,8 +30,9 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import type { Api, AssistantMessageEventStream, Context, Model, SimpleStreamOptions } from "@earendil-works/pi-ai";
 import { getPackageDir } from "@earendil-works/pi-coding-agent";
-import { shapeCliProxyClaudePayload } from "./claude-auth.ts";
+import { isClaudeModelId, shapeCliProxyClaudePayload } from "./claude-auth.ts";
 import type { FastServiceTier } from "./fast.ts";
+import { resolveEndpoints } from "./lib.ts";
 
 export const CLIPROXYAPI_CODEX_API = "cliproxyapi-codex-responses" as const;
 
@@ -284,7 +285,8 @@ export function wrapStreamForServiceTier(
 ): CliproxyCodexStreamSimple {
 	return (model, context, streamOptions) => {
 		const tier = resolveServiceTier?.(model, streamOptions);
-		if (!tier) return stream(model, context, streamOptions);
+		// Service tiers are a Codex-only request field; Claude models use the Anthropic Messages protocol.
+		if (!tier || isClaudeModelId(model.id)) return stream(model, context, streamOptions);
 		return stream(model, context, {
 			...streamOptions,
 			onPayload: (payload, payloadModel) =>
@@ -1403,6 +1405,21 @@ export function resolveOriginalCodexModulePath(options: ResolveOriginalCodexModu
 	throw new Error(`Cannot resolve openai-codex-responses.js (tried: ${candidates.join(", ") || "none"})`);
 }
 
+const ANTHROPIC_MESSAGES_API = "anthropic-messages";
+
+/** Load the host's own anthropic-messages.js, which sits next to its openai-codex-responses.js. */
+async function loadAnthropicMessagesModule(): Promise<{
+	streamSimple: CliproxyCodexStreamSimple;
+	stream: CliproxyCodexStreamSimple;
+}> {
+	const { dir } = resolveOriginalCodexModulePath();
+	const mod = await import(pathToFileURL(join(dir, "anthropic-messages.js")).href);
+	if (typeof mod.streamSimple !== "function" || typeof mod.stream !== "function") {
+		throw new Error("anthropic-messages module missing streamSimple/stream exports");
+	}
+	return mod;
+}
+
 export async function loadCliproxyCodexStreams(
 	providerIds: string[] = ["cliproxyapi"],
 	options: CliproxyCodexStreamOptions = {},
@@ -1493,10 +1510,9 @@ export async function loadCliproxyCodexStreams(
 			if (!effective || typeof effective !== "object" || Array.isArray(effective)) return effective;
 
 			const body = effective as Record<string, unknown>;
-			const claudeShaped = shapeCliProxyClaudePayload(body, payloadModel);
 			// Prefix the final full body before either transport, including WebSocket delta detection.
 			return moveGptInstructionsToInput(
-				nativeMidConvoEffort ? reshapeConfigurationUpdates(claudeShaped) : claudeShaped,
+				nativeMidConvoEffort ? reshapeConfigurationUpdates(body) : body,
 				builtInstructions,
 				supportsTranscript ? undefined : context,
 			);
@@ -1510,15 +1526,47 @@ export async function loadCliproxyCodexStreams(
 		return mod.stream(adaptModel(model), adaptContext(context), adaptOptions(context, streamOptions));
 	};
 
-	const streamSimple = wrapStreamForServiceTier(adaptedStreamSimple, options.resolveServiceTier);
-	const stream = wrapStreamForServiceTier(adaptedStream, options.resolveServiceTier);
+	// Claude models bypass the patched Codex module and use pi-ai's native Anthropic Messages
+	// implementation against CLIProxyAPI's `{root}/v1/messages`. The adapted model carries
+	// api "anthropic-messages", so assistant messages are stamped with that api: Claude history keeps
+	// its thinking signatures when replayed to Claude, and transformMessages drops them for GPT models.
+	const anthropic = await loadAnthropicMessagesModule();
+	const adaptClaudeModel = (model: Model<Api>): Model<Api> =>
+		({
+			...model,
+			api: ANTHROPIC_MESSAGES_API,
+			baseUrl: resolveEndpoints(model.baseUrl).rootBaseUrl,
+			// Codex-only mid-conversation effort compat must not enable Anthropic betas.
+			compat: undefined,
+		}) as Model<Api>;
+	const claudeOptions = (streamOptions?: SimpleStreamOptions): SimpleStreamOptions => ({
+		...streamOptions,
+		onPayload: async (payload, payloadModel) => {
+			const nextPayload = await streamOptions?.onPayload?.(payload, payloadModel);
+			const effective = nextPayload === undefined ? payload : nextPayload;
+			if (!effective || typeof effective !== "object" || Array.isArray(effective)) return effective;
+			return shapeCliProxyClaudePayload(effective as Record<string, unknown>, payloadModel);
+		},
+	});
+	const dispatch =
+		(claude: CliproxyCodexStreamSimple, codex: CliproxyCodexStreamSimple): CliproxyCodexStreamSimple =>
+		(model, context, streamOptions) =>
+			isClaudeModelId(model.id)
+				? claude(adaptClaudeModel(model), adaptContext(context), claudeOptions(streamOptions))
+				: codex(model, context, streamOptions);
+
+	const streamSimple = dispatch(
+		anthropic.streamSimple,
+		wrapStreamForServiceTier(adaptedStreamSimple, options.resolveServiceTier),
+	);
+	const stream = dispatch(anthropic.stream, wrapStreamForServiceTier(adaptedStream, options.resolveServiceTier));
 
 	return {
 		api: CLIPROXYAPI_CODEX_API,
 		streamSimple,
 		stream,
-		rawStreamSimple: adaptedStreamSimple,
-		rawStream: adaptedStream,
+		rawStreamSimple: dispatch(anthropic.streamSimple, adaptedStreamSimple),
+		rawStream: dispatch(anthropic.stream, adaptedStream),
 		closeOpenAICodexWebSocketSessions,
 	};
 }

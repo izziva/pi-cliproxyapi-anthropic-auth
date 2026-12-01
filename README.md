@@ -2,7 +2,7 @@
 
 Pi extension combining the [CLIProxyAPI provider](https://github.com/router-for-me/pi-cliproxyapi-provider) with Claude request shaping inspired by [pi-anthropic-auth](https://github.com/gotgenes/pi-anthropic-auth). Claude compatibility is enabled only for models registered under provider `cliproxyapi` whose model ID contains `claude` (case-insensitive). Other providers and CLIProxyAPI models pass through unchanged.
 
-For matching Claude models, the extension ports pi-anthropic-auth's request transformations to CLIProxyAPI's Codex-shaped payload: it shapes Pi's default system prompt and mid-conversation section updates, removes Pi-only docs and tools filler, applies the known classifier text replacement, and adds the Claude Code billing identity. CLIProxyAPI remains responsible for upstream authentication and protocol translation; this package does not log into Anthropic directly.
+For matching Claude models, the extension sends requests through pi-ai's native Anthropic Messages protocol to `{root}/v1/messages` instead of the Codex Responses endpoint, and ports pi-anthropic-auth's request transformations to that payload: it shapes Pi's default system prompt and mid-conversation section updates, removes Pi-only docs and tools filler, applies the known classifier text replacement, and adds the Claude Code billing identity. CLIProxyAPI remains responsible for upstream authentication and protocol translation; this package does not log into Anthropic directly.
 
 ## What it does
 
@@ -15,7 +15,7 @@ For matching Claude models, the extension ports pi-anthropic-auth's request tran
 7. Caches the model catalog in `~/.pi/agent/cliproxyapi-models.json`, refreshes it in the background on startup, and provides `/cliproxyapi-refresh` to force a refresh.
 8. In interactive TUI sessions, shows footer elapsed time during runs and a TPS / token usage toast when the agent settles.
 9. After compaction, closes the reused Codex WebSocket for that session so CLIProxyAPI's server-side context resets with the compacted client messages.
-10. Applies Claude request transformations only to CLIProxyAPI model IDs containing `claude`; all other models and providers pass through unchanged.
+10. Routes CLIProxyAPI model IDs containing `claude` through the native Anthropic Messages protocol (`{root}/v1/messages`) with Claude request transformations; all other models keep the Codex Responses path and providers pass through unchanged.
 
 The billing header uses Claude Code version `2.1.323` by default. Set `PI_ANTHROPIC_AUTH_CLAUDE_CODE_VERSION` to a bare `X.Y.Z` value to override it, matching `pi-anthropic-auth`.
 
@@ -149,7 +149,7 @@ Both modes are **off by default**. They request faster processing for supported 
 
 The modes are mutually exclusive. Run the active command again to turn it off, or run the other command to switch directly. Each change saves the global preference in `~/.pi/agent/cliproxyapi.json` and refreshes the provider's model pricing. The saved preference is restored at the next startup unless `CLIPROXYAPI_FAST` overrides it.
 
-Both modes apply only to models whose CLIProxyAPI catalog entry has a non-empty `service_tiers` array. The provider ignores `additional_speed_tiers`. When a mode is effective, pi appends its yellow label to the bottom-right model status without a separate notification. On unsupported models, the commands still update the global preference and warn when enabling a mode, but the request and model status remain unchanged.
+Neither mode applies to Claude models: they use the Anthropic Messages protocol and never receive `service_tier`. Both modes apply only to other models whose CLIProxyAPI catalog entry has a non-empty `service_tiers` array. The provider ignores `additional_speed_tiers`. When a mode is effective, pi appends its yellow label to the bottom-right model status without a separate notification. On unsupported models, the commands still update the global preference and warn when enabling a mode, but the request and model status remain unchanged.
 
 Both modes are independent of pi's reasoning level and use `experimental.modes.fast.cost` from `models.dev` when available. Otherwise, the registered model uses the standard price; the plugin does not guess prices from `-pro` or `-fast` model IDs.
 

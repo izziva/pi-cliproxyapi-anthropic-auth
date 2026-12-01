@@ -1,5 +1,6 @@
 import { type Api, type AssistantMessage, createAssistantMessageEventStream, type Model } from "@earendil-works/pi-ai";
 import { type ExtensionAPI, SettingsManager } from "@earendil-works/pi-coding-agent";
+import { isClaudeModelId } from "./claude-auth.ts";
 import type { CliproxyCodexStreamSimple, CloseCodexWebSocketSessions } from "./codex-stream.ts";
 
 export const PROACTIVE_COMPACTION_ERROR_PREFIX = "context_length_exceeded: proactive compaction threshold reached";
@@ -263,7 +264,8 @@ export class ProactiveCompactionController {
 			}
 
 			this.pending = undefined;
-			this.resetWebSocketSession(options?.sessionId);
+			// Claude models use the Anthropic Messages protocol, which has no Codex WebSocket to reset.
+			if (!isClaudeModelId(model.id)) this.resetWebSocketSession(options?.sessionId);
 			return createProactiveCompactionStream(model, pending.contextTokens, pending.threshold);
 		};
 	}
