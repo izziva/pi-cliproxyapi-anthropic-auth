@@ -44,6 +44,7 @@ export interface CliproxyConfigFile {
 	providerName?: string;
 	fast?: FastPreference;
 	pause?: boolean;
+	entrypoint?: string;
 }
 
 export interface ResolvedIdentity {
@@ -433,6 +434,18 @@ export function resolvePauseDefault(agentDir: string): boolean {
 		throw new Error(`${CONFIG_FILE_NAME} field "pause" must be a boolean`);
 	}
 	return file.pause;
+}
+
+/** Resolve the Claude billing header's `cc_entrypoint` label from cliproxyapi.json. */
+export function resolveClaudeEntrypoint(agentDir: string): string | undefined {
+	const { entrypoint } = loadConfigFile(agentDir);
+	if (entrypoint === undefined) {
+		return undefined;
+	}
+	if (typeof entrypoint !== "string" || !/^[a-z0-9][a-z0-9._-]*$/i.test(entrypoint)) {
+		throw new Error(`${CONFIG_FILE_NAME} field "entrypoint" must match /^[a-z0-9][a-z0-9._-]*$/i`);
+	}
+	return entrypoint;
 }
 
 /**

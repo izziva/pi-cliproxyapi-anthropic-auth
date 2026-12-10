@@ -4,6 +4,7 @@ import { PI_DEFAULT_PROMPT_PREFIXES } from "./constants.ts";
 import { shapeAnthropicOAuthSystemPrompt, shapeSystemUpdateText } from "./system-prompt-shaping.ts";
 
 const CLAUDE_CODE_VERSION = "2.1.323";
+export const DEFAULT_CLAUDE_CODE_ENTRYPOINT = "sdk-cli";
 const CLAUDE_CODE_VERSION_ENV = "PI_ANTHROPIC_AUTH_CLAUDE_CODE_VERSION";
 const BILLING_MARKER = "x-anthropic-billing-header:";
 const SALT = "59cf53e54c78";
@@ -27,7 +28,7 @@ function firstUserText(input: unknown): string {
 	return isRecord(text) && typeof text.text === "string" ? text.text : "";
 }
 
-function billingHeader(userText: string): string | undefined {
+function billingHeader(userText: string, entrypoint: string): string | undefined {
 	if (!userText) return undefined;
 	const configuredVersion = process.env[CLAUDE_CODE_VERSION_ENV]?.trim();
 	const version = configuredVersion || CLAUDE_CODE_VERSION;
@@ -37,7 +38,7 @@ function billingHeader(userText: string): string | undefined {
 	const cch = createHash("sha256").update(userText).digest("hex").slice(0, 5);
 	const sampled = USER_TEXT_POSITIONS.map((position) => userText[position] || "0").join("");
 	const suffix = createHash("sha256").update(`${SALT}${sampled}${version}`).digest("hex").slice(0, 3);
-	return `${BILLING_MARKER} cc_version=${version}.${suffix}; cc_entrypoint=sdk-cli; cch=${cch};`;
+	return `${BILLING_MARKER} cc_version=${version}.${suffix}; cc_entrypoint=${entrypoint}; cch=${cch};`;
 }
 
 /** Applies Claude subscription identity to CLIProxyAPI's Anthropic Messages request. */
@@ -120,7 +121,11 @@ function shapeInputSystemMessages(input: unknown[]): unknown[] {
 	return changed ? shapedItems : input;
 }
 
-export function shapeCliProxyClaudePayload(payload: MessagesRequestPayload, model: Model<Api>): MessagesRequestPayload {
+export function shapeCliProxyClaudePayload(
+	payload: MessagesRequestPayload,
+	model: Model<Api>,
+	entrypoint = DEFAULT_CLAUDE_CODE_ENTRYPOINT,
+): MessagesRequestPayload {
 	if (model.provider.toLowerCase() !== "cliproxyapi" || !isClaudeModelId(model.id)) return payload;
 	const original =
 		typeof payload.system === "string"
@@ -134,7 +139,7 @@ export function shapeCliProxyClaudePayload(payload: MessagesRequestPayload, mode
 	const hasHeader = shapedSystem.some(
 		(block) => isRecord(block) && typeof block.text === "string" && block.text.includes(BILLING_MARKER),
 	);
-	const header = hasHeader ? undefined : billingHeader(firstUserText(messages));
+	const header = hasHeader ? undefined : billingHeader(firstUserText(messages), entrypoint);
 	if (shapedSystem === original && messages === payload.messages && !header) return payload;
 	const system = header ? [{ type: "text", text: header }, ...shapedSystem] : shapedSystem;
 	return { ...payload, system, messages };

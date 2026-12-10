@@ -50,6 +50,7 @@ import {
 	loadConfiguredDefaultSettings,
 	type MappedModels,
 	type PiProviderModel,
+	resolveClaudeEntrypoint,
 	resolveConnection,
 	resolveEndpoints,
 	resolveFastDefault,
@@ -798,8 +799,16 @@ export default async function (pi: ExtensionAPI): Promise<void> {
 			`Codex protocol stream is unavailable for provider: ${identity.providerId} (api: ${CLIPROXYAPI_CODEX_API})${suffix}`,
 		);
 	};
+	let claudeEntrypoint: string | undefined;
+	try {
+		claudeEntrypoint = resolveClaudeEntrypoint(agentDir);
+	} catch (error) {
+		const message = error instanceof Error ? error.message : String(error);
+		logWarn(`invalid entrypoint configuration (${message}); using the default`);
+	}
 	try {
 		const streams = await loadCliproxyCodexStreams([identity.providerId, "cliproxyapi"], {
+			claudeEntrypoint,
 			resolveServiceTier: (model) =>
 				model.provider === identity.providerId ? fastMode.getServiceTierFor(model.id) : undefined,
 		});

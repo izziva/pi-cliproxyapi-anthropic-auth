@@ -105,6 +105,7 @@ Optional fields:
 | `providerName` | `CLIProxyAPI` | Display name in `/login` and UI |
 | `fast` | `false` | Persisted speed preference: `false` (off), `true` (Fast), or `"ultrafast"` (Ultra Fast) |
 | `pause` | `false` | Persisted request-pause preference; provider requests wait until it is cleared |
+| `entrypoint` | `sdk-cli` | `cc_entrypoint` label in the Claude billing header (must match `/^[a-z0-9][a-z0-9._-]*$/i`; read at startup), matching pi-anthropic-auth's `entrypoint` key |
 
 ### Environment overrides
 

@@ -55,6 +55,7 @@ export type CliproxyCodexStreams = {
 
 export interface CliproxyCodexStreamOptions {
 	resolveServiceTier?: (model: Model<Api>) => FastServiceTier | undefined;
+	claudeEntrypoint?: string;
 }
 
 type PayloadHook = NonNullable<SimpleStreamOptions["onPayload"]>;
@@ -1545,7 +1546,11 @@ export async function loadCliproxyCodexStreams(
 			const nextPayload = await streamOptions?.onPayload?.(payload, payloadModel);
 			const effective = nextPayload === undefined ? payload : nextPayload;
 			if (!effective || typeof effective !== "object" || Array.isArray(effective)) return effective;
-			return shapeCliProxyClaudePayload(effective as Record<string, unknown>, payloadModel);
+			return shapeCliProxyClaudePayload(
+				effective as Record<string, unknown>,
+				payloadModel,
+				options.claudeEntrypoint,
+			);
 		},
 	});
 	const dispatch =

@@ -116,6 +116,12 @@ describe("CLIProxyAPI Claude Messages request shaping", () => {
 		}
 	});
 
+	it("uses the configured billing entrypoint label", () => {
+		const request = { system: "", messages: [{ role: "user", content: "hello" }] };
+		const shaped = shapeCliProxyClaudePayload(request, model("cliproxyapi", "claude"), "cli");
+		expect(JSON.stringify(shaped.system)).toContain("cc_entrypoint=cli;");
+	});
+
 	it("leaves requests without user text unchanged", () => {
 		const request = { system: "system", messages: [] };
 		expect(shapeCliProxyClaudePayload(request, model("cliproxyapi", "claude"))).toBe(request);
