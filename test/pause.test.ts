@@ -104,7 +104,6 @@ describe("Elapsed timer", () => {
 
 		const handlers = new Map<string, (event: unknown, ctx: ExtensionContext) => unknown>();
 		const setStatus = vi.fn();
-		const notify = vi.fn();
 		const pi = {
 			on: (event: string, handler: (event: unknown, ctx: ExtensionContext) => unknown) => {
 				handlers.set(event, handler);
@@ -114,7 +113,6 @@ describe("Elapsed timer", () => {
 			hasUI: true,
 			mode: "tui",
 			ui: {
-				notify,
 				setStatus,
 				theme: { fg: (_color: string, text: string) => text },
 			},
@@ -131,7 +129,6 @@ describe("Elapsed timer", () => {
 		expect(setStatus).toHaveBeenLastCalledWith("tps", "Elapsed 6s");
 		await vi.advanceTimersByTimeAsync(2000);
 		expect(setStatus).toHaveBeenLastCalledWith("tps", "Elapsed 6s");
-		expect(notify).toHaveBeenCalledWith(expect.stringContaining(", 6.0s"), "info");
 	});
 
 	it("ignores late agent events after session shutdown", async () => {

@@ -13,7 +13,7 @@ For matching Claude models, the extension sends requests through pi-ai's native 
 5. Registers inference against `{root}/backend-api/`.
 6. Provides `/fast` and `/ultrafast` to select faster service tiers for supported models.
 7. Caches the model catalog in `~/.pi/agent/cliproxyapi-models.json`, refreshes it in the background on startup, and provides `/cliproxyapi-refresh` to force a refresh.
-8. In interactive TUI sessions, shows footer elapsed time during runs and a TPS / token usage toast when the agent settles.
+8. In interactive TUI sessions, shows footer elapsed time during runs.
 9. After compaction, closes the reused Codex WebSocket for that session so CLIProxyAPI's server-side context resets with the compacted client messages.
 10. Routes CLIProxyAPI model IDs containing `claude` through the native Anthropic Messages protocol (`{root}/v1/messages`) with Claude request transformations; all other models keep the Codex Responses path and providers pass through unchanged.
 
@@ -168,7 +168,7 @@ Use `/continue` to clear the pause:
 /continue
 ```
 
-Both commands persist the `pause` boolean in `~/.pi/agent/cliproxyapi.json`. Before every provider request, the extension rereads this setting. When it is `true`, the request waits asynchronously and checks again every 200 ms until `/continue` sets it to `false`. A pause issued during an active run lets that run finish before Elapsed stops; a run that starts while paused excludes its waiting time from Elapsed and TPS.
+Both commands persist the `pause` boolean in `~/.pi/agent/cliproxyapi.json`. Before every provider request, the extension rereads this setting. When it is `true`, the request waits asynchronously and checks again every 200 ms until `/continue` sets it to `false`. A pause issued during an active run lets that run finish before Elapsed stops; a run that starts while paused excludes its waiting time from Elapsed.
 
 ## Model cache
 
@@ -234,13 +234,13 @@ If you previously maintained a static provider such as `cpa-responses` in `~/.pi
 2. Point `defaultProvider` / `enabledModels` at `cliproxyapi/<model-id>` (or set `providerId` to `cpa-responses` for a drop-in id).
 3. Remove the hand-maintained models array once the dynamic list looks correct.
 
-## Elapsed time and TPS (TUI)
+## Elapsed time (TUI)
 
 The package also registers `extensions/tps.ts`, which only activates for the primary interactive TUI session (`ctx.hasUI && ctx.mode === "tui"`):
 
 - While the agent is running, the footer shows `Elapsed …` (updates every second).
-- When the agent settles, the footer keeps the final elapsed time and a notification reports approximate TPS plus token usage (`out` / `in` / cache r/w / total).
-- Subagent and print-mode sessions do not own the timer, clear the parent footer, or emit TPS toasts.
+- When the agent settles, the footer keeps the final elapsed time.
+- Subagent and print-mode sessions do not own the timer or clear the parent footer.
 
 Disable just this helper via `pi config` if you only want the CLIProxyAPI provider.
 

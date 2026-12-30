@@ -1,21 +1,14 @@
-import type { AssistantMessage } from "@earendil-works/pi-ai";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { pauseController } from "./pause.ts";
 
 const STATUS_KEY = "tps";
 const REFRESH_INTERVAL_MS = 1000;
 
-function isAssistantMessage(message: unknown): message is AssistantMessage {
-	if (!message || typeof message !== "object") return false;
-	const role = (message as { role?: unknown }).role;
-	return role === "assistant";
-}
-
 /**
- * Only the interactive parent TUI session owns the footer timer / TPS summary.
+ * Only the interactive parent TUI session owns the footer timer.
  * Subagent sessions load global extensions too, but run in print mode with a
  * no-op UI. Guard on both hasUI and mode so a shared UI binding can never let
- * a child clear the parent footer or emit a TPS toast.
+ * a child clear the parent footer.
  */
 function isPrimaryUiSession(ctx: ExtensionContext): boolean {
 	return ctx.hasUI && ctx.mode === "tui";
@@ -27,11 +20,6 @@ export default function (pi: ExtensionAPI) {
 	let pauseWasEnabledAtStart = false;
 	let refreshTimer: ReturnType<typeof setInterval> | undefined;
 	let statusCtx: ExtensionContext | null = null;
-	let input = 0;
-	let output = 0;
-	let cacheRead = 0;
-	let cacheWrite = 0;
-	let totalTokens = 0;
 
 	function clearRefreshTimer(): void {
 		if (refreshTimer === undefined) return;
@@ -114,40 +102,18 @@ export default function (pi: ExtensionAPI) {
 		pauseWasEnabledAtStart = pauseController.isEnabled();
 		pausedDurationAtStartMs = pauseController.getPausedDurationMs(startMs);
 		statusCtx = ctx;
-		input = 0;
-		output = 0;
-		cacheRead = 0;
-		cacheWrite = 0;
-		totalTokens = 0;
 		refreshStatus();
 
 		clearRefreshTimer();
 		refreshTimer = setInterval(() => refreshStatus(), REFRESH_INTERVAL_MS);
 	});
 
-	pi.on("agent_end", (event, ctx) => {
-		if (requestStartMs === null) return;
-		// Ignore usage from subagent / non-TUI sessions.
-		if (!isPrimaryUiSession(ctx)) return;
-
-		for (const message of event.messages) {
-			if (!isAssistantMessage(message)) continue;
-			input += message.usage.input || 0;
-			output += message.usage.output || 0;
-			cacheRead += message.usage.cacheRead || 0;
-			cacheWrite += message.usage.cacheWrite || 0;
-			totalTokens += message.usage.totalTokens || 0;
-		}
-	});
-
 	pi.on("agent_settled", (_event, ctx) => {
 		if (requestStartMs === null) return;
-		// Subagents must never clear the parent elapsed status or notify TPS.
+		// Subagents must never clear the parent elapsed status.
 		if (!isPrimaryUiSession(ctx)) return;
 
-		const elapsedMs = getElapsedMs();
-		const elapsedSecondsExact = elapsedMs / 1000;
-		const elapsedSecondsFloor = Math.floor(elapsedSecondsExact);
+		const elapsedSecondsFloor = Math.floor(getElapsedMs() / 1000);
 
 		requestStartMs = null;
 		clearRefreshTimer();
@@ -155,12 +121,6 @@ export default function (pi: ExtensionAPI) {
 		// Keep the final total time in the footer after the run settles.
 		setElapsedStatus(ctx, elapsedSecondsFloor);
 		statusCtx = ctx;
-
-		if (elapsedMs <= 0) return;
-
-		const tps = output > 0 ? (output / elapsedSecondsExact).toFixed(1) : "--";
-		const message = `TPS ${tps} tok/s. out ${output.toLocaleString()}, in ${input.toLocaleString()}, cache r/w ${cacheRead.toLocaleString()}/${cacheWrite.toLocaleString()}, total ${totalTokens.toLocaleString()}, ${elapsedSecondsExact.toFixed(1)}s`;
-		ctx.ui.notify(message, "info");
 	});
 
 	pi.on("session_shutdown", (_event, ctx) => {
