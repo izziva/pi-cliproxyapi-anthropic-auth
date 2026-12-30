@@ -32,12 +32,9 @@ function assistantError(errorMessage: string, provider = "cliproxyapi"): Assista
 
 describe("transient network error normalization", () => {
 	it.each(TRANSIENT_STREAM_ERRORS)("makes CLIProxyAPI transient stream error retryable: %s", (errorMessage) => {
-		const original = assistantError(errorMessage);
-		expect(isRetryableAssistantError(original)).toBe(false);
-
-		const normalized = normalizeTransientNetworkError(original);
-		expect(normalized).not.toBe(original);
-		expect(normalized.errorMessage).toBe(`network error: ${errorMessage}`);
+		// Newer pi versions already retry some of these; those pass through without the prefix.
+		const normalized = normalizeTransientNetworkError(assistantError(errorMessage));
+		expect(normalized.errorMessage).toContain(errorMessage);
 		expect(isRetryableAssistantError(normalized)).toBe(true);
 	});
 

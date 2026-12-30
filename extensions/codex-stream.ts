@@ -221,6 +221,24 @@ function matchesInputText(content: unknown, text: string): boolean {
 	);
 }
 
+/**
+ * pi >=1.6 sends the base prompt as the first input item. Restore the top-level `instructions`
+ * that payload hooks and non-GPT models rely on; GPT models get it moved back afterwards.
+ */
+function restoreInstructions<T>(payload: T): T | { instructions: string } {
+	if (!payload || typeof payload !== "object" || "instructions" in payload) return payload;
+	if (!("input" in payload) || !Array.isArray(payload.input)) return payload;
+	const [first, ...rest] = payload.input;
+	if (
+		(first?.role === "developer" || first?.role === "system") &&
+		first.type === undefined &&
+		typeof first.content === "string"
+	) {
+		return { ...payload, instructions: first.content, input: rest };
+	}
+	return { ...payload, instructions: "You are a helpful assistant." };
+}
+
 function moveGptInstructionsToInput(
 	body: Record<string, unknown>,
 	builtInstructions: unknown,
@@ -569,6 +587,19 @@ export function reshapeConfigurationUpdates<T extends Record<string, unknown>>(b
 			? { ...reasoning, effort: firstEffort ?? MID_CONVO_BASELINE_EFFORT }
 			: { effort: firstEffort ?? MID_CONVO_BASELINE_EFFORT, summary: "auto" };
 	return { ...body, input: reshaped, reasoning: nextReasoning };
+}
+
+/**
+ * Hosts with native support already pin the first effort at request level and emit only later
+ * changes, while the reshaping expects the first update to be that baseline: hand it back.
+ */
+function reshapeNativeConfigurationUpdates(body: Record<string, unknown>): Record<string, unknown> {
+	const effort = (body.reasoning as { effort?: unknown } | undefined)?.effort;
+	if (!Array.isArray(body.input) || typeof effort !== "string") return body;
+	return reshapeConfigurationUpdates({
+		...body,
+		input: [{ type: "configuration_update", reasoning: { effort } }, ...body.input],
+	});
 }
 
 const MID_CONVO_RESOLVER_SNIPPET = `/** Effort to send in configuration_update items, or undefined to send it as reasoning.effort. */
@@ -1503,7 +1534,8 @@ export async function loadCliproxyCodexStreams(
 	const nativeMidConvoEffort = hasNativeMidConvoEffort(originalSource);
 	const adaptOptions = (context: Context, streamOptions?: SimpleStreamOptions): SimpleStreamOptions => ({
 		...streamOptions,
-		onPayload: async (payload, payloadModel) => {
+		onPayload: async (rawPayload, payloadModel) => {
+			const payload = restoreInstructions(rawPayload);
 			const builtInstructions =
 				payload && typeof payload === "object" && "instructions" in payload ? payload.instructions : undefined;
 			const nextPayload = await streamOptions?.onPayload?.(payload, payloadModel);
@@ -1513,7 +1545,7 @@ export async function loadCliproxyCodexStreams(
 			const body = effective as Record<string, unknown>;
 			// Prefix the final full body before either transport, including WebSocket delta detection.
 			return moveGptInstructionsToInput(
-				nativeMidConvoEffort ? reshapeConfigurationUpdates(body) : body,
+				nativeMidConvoEffort ? reshapeNativeConfigurationUpdates(body) : body,
 				builtInstructions,
 				supportsTranscript ? undefined : context,
 			);

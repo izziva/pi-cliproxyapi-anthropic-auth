@@ -672,8 +672,24 @@ describe("patchCodexSource mid-convo effort", () => {
 		return readFileSync(path, "utf8");
 	}
 
-	it("injects the configuration_update machinery into the installed codex source", () => {
+	// Hosts before pi 1.6 have no native support and still need the injected machinery.
+	function legacySource(): string {
+		return readFileSync(
+			new URL("../node_modules/pi-ai-legacy/dist/api/openai-codex-responses.js", import.meta.url),
+			"utf8",
+		);
+	}
+
+	it("leaves the native configuration_update support of the installed source alone", () => {
 		const patched = patchCodexSource(installedSource(), ["cliproxyapi"], { supportsConfigurationUpdate: true });
+		expect(hasNativeMidConvoEffort(patched)).toBe(true);
+		// reshapeNativeConfigurationUpdates relies on the host pinning the first effort.
+		expect(patched).toContain('effortBaseline: "initial"');
+		expect(patched).not.toContain("cpaGetConfigurationUpdateEffort");
+	});
+
+	it("injects the configuration_update machinery into a legacy codex source", () => {
+		const patched = patchCodexSource(legacySource(), ["cliproxyapi"], { supportsConfigurationUpdate: true });
 
 		expect(patched).toContain("cpaGetConfigurationUpdateEffort");
 		expect(patched).toContain("CPA_CONFIGURATION_UPDATE_REQUEST_EFFORT");
@@ -688,23 +704,23 @@ describe("patchCodexSource mid-convo effort", () => {
 	});
 
 	it("skips the optional patch without shared-converter support", () => {
-		const patched = patchCodexSource(installedSource(), ["cliproxyapi"]);
+		const patched = patchCodexSource(legacySource(), ["cliproxyapi"]);
 		expect(patched).not.toContain("cpaGetConfigurationUpdateEffort");
 		expect(patched).not.toContain("CPA_CONFIGURATION_UPDATE_REQUEST_EFFORT");
 	});
 
 	it("loads a legacy-shaped source without the transcript anchors", () => {
 		// Pre-1.3.0 hosts build the body from `context`, not normalizedContext.
-		const legacy = installedSource().replace(
+		const legacy = legacySource().replace(
 			"buildRequestBody(model, normalizedContext, options, codexSessionId, grammarToolInputProperties)",
 			"buildRequestBody(model, context, options, codexSessionId, grammarToolInputProperties)",
 		);
-		expect(legacy).not.toBe(installedSource());
+		expect(legacy).not.toBe(legacySource());
 		expect(() => patchCodexSource(legacy, ["cliproxyapi"])).not.toThrow();
 	});
 
 	it("does not treat a provider id containing the resolver name as native support", () => {
-		const patched = patchCodexSource(installedSource(), ["cliproxyapi-getConfigurationUpdateEffort"], {
+		const patched = patchCodexSource(legacySource(), ["cliproxyapi-getConfigurationUpdateEffort"], {
 			supportsConfigurationUpdate: true,
 		});
 		expect(patched).toContain("function cpaGetConfigurationUpdateEffort");
@@ -1449,7 +1465,8 @@ describe("mid-convo effort streams", () => {
 			.result();
 
 		expect(result.errorMessage).toBeUndefined();
-		expect(result.providerThinkingLevel).toBeUndefined();
+		// pi >=1.6 records "none" so that switching thinking off later keeps the prompt cache.
+		expect(result.providerThinkingLevel).toBe("none");
 		expect(captured).toHaveLength(1);
 		expect(captured[0].body.reasoning?.effort).toBe("none");
 		expect(configurationUpdates(captured[0].body)).toEqual([]);
@@ -1703,6 +1720,21 @@ describe("Claude model dispatch", () => {
 		expect(body).not.toHaveProperty("instructions");
 	});
 
+	it("shapes Claude requests when the provider id is customized", async () => {
+		const streams = await loadCliproxyCodexStreams(["cpa-responses", "cliproxyapi"]);
+		const captured: CapturedRequest[] = [];
+		await streams
+			.streamSimple(
+				{ ...claudeModel(), provider: "cpa-responses" },
+				{ messages: [userMessage("hello world")] },
+				{ apiKey: "sk-test", fetch: cannedAnthropicFetch(captured as any) },
+			)
+			.result();
+
+		expect(captured[0].url).toBe("http://127.0.0.1:8317/v1/messages?beta=true");
+		expect(captured[0].body.system[0].text).toMatch(/^x-anthropic-billing-header:/);
+	});
+
 	it("keeps GPT models on the Codex Responses path", async () => {
 		const streams = await loadCliproxyCodexStreams();
 		const captured: CapturedRequest[] = [];
@@ -1720,19 +1752,4 @@ describe("Claude model dispatch", () => {
 		expect(captured[0].url).toContain("/codex/responses");
 		expect(captured[0].body.model).toBe("gpt-6-sol");
 	});
-	it("shapes Claude requests when the provider id is customized", async () => {
-		const streams = await loadCliproxyCodexStreams(["cpa-responses", "cliproxyapi"]);
-		const captured: CapturedRequest[] = [];
-		await streams
-			.streamSimple(
-				{ ...claudeModel(), provider: "cpa-responses" },
-				{ messages: [userMessage("hello world")] },
-				{ apiKey: "sk-test", fetch: cannedAnthropicFetch(captured as any) },
-			)
-			.result();
-
-		expect(captured[0].url).toBe("http://127.0.0.1:8317/v1/messages?beta=true");
-		expect(captured[0].body.system[0].text).toMatch(/^x-anthropic-billing-header:/);
-	});
-
 });
