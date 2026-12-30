@@ -1,7 +1,6 @@
 import { createHash } from "node:crypto";
 import type { Api, Model } from "@earendil-works/pi-ai";
-import { PI_DEFAULT_PROMPT_PREFIXES } from "./constants.ts";
-import { shapeAnthropicOAuthSystemPrompt, shapeSystemUpdateText } from "./system-prompt-shaping.ts";
+import { shapeSystemBlocks, shapeSystemUpdateText } from "./system-prompt-shaping.ts";
 
 const CLAUDE_CODE_VERSION = "2.1.323";
 export const DEFAULT_CLAUDE_CODE_ENTRYPOINT = "sdk-cli";
@@ -57,8 +56,7 @@ function shapePiPrompt(text: string): string | undefined {
 	) {
 		return shapeSystemUpdateText(text);
 	}
-	if (!PI_DEFAULT_PROMPT_PREFIXES.some((prefix) => text.includes(prefix))) return text;
-	return shapeAnthropicOAuthSystemPrompt(text);
+	return shapeSystemBlocks([{ type: "text", text }])[0].text;
 }
 
 /** Shapes text blocks and returns the same array when nothing changed. */
@@ -121,12 +119,13 @@ function shapeInputSystemMessages(input: unknown[]): unknown[] {
 	return changed ? shapedItems : input;
 }
 
+// The provider is not checked: only this extension's own stream calls this, and its provider id is configurable.
 export function shapeCliProxyClaudePayload(
 	payload: MessagesRequestPayload,
 	model: Model<Api>,
 	entrypoint = DEFAULT_CLAUDE_CODE_ENTRYPOINT,
 ): MessagesRequestPayload {
-	if (model.provider.toLowerCase() !== "cliproxyapi" || !isClaudeModelId(model.id)) return payload;
+	if (!isClaudeModelId(model.id)) return payload;
 	const original =
 		typeof payload.system === "string"
 			? [{ type: "text", text: payload.system }]

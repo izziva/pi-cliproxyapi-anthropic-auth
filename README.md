@@ -1,6 +1,6 @@
 # pi-cliproxyapi-anthropic-auth
 
-Pi extension combining the [CLIProxyAPI provider](https://github.com/router-for-me/pi-cliproxyapi-provider) with Claude request shaping inspired by [pi-anthropic-auth](https://github.com/gotgenes/pi-anthropic-auth). Claude compatibility is enabled only for models registered under provider `cliproxyapi` whose model ID contains `claude` (case-insensitive). Other providers and CLIProxyAPI models pass through unchanged.
+Pi extension combining the [CLIProxyAPI provider](https://github.com/router-for-me/pi-cliproxyapi-provider) with Claude request shaping inspired by [pi-anthropic-auth](https://github.com/gotgenes/pi-anthropic-auth). Claude compatibility is enabled only for models registered under this extension's provider (`cliproxyapi`, or your configured `providerId`) whose model ID contains `claude` (case-insensitive). Other providers and CLIProxyAPI models pass through unchanged.
 
 For matching Claude models, the extension sends requests through pi-ai's native Anthropic Messages protocol to `{root}/v1/messages` instead of the Codex Responses endpoint, and ports pi-anthropic-auth's request transformations to that payload: it shapes Pi's default system prompt and mid-conversation section updates, removes Pi-only docs and tools filler, applies the known classifier text replacement, and adds the Claude Code billing identity. CLIProxyAPI remains responsible for upstream authentication and protocol translation; this package does not log into Anthropic directly.
 

@@ -1720,4 +1720,19 @@ describe("Claude model dispatch", () => {
 		expect(captured[0].url).toContain("/codex/responses");
 		expect(captured[0].body.model).toBe("gpt-6-sol");
 	});
+	it("shapes Claude requests when the provider id is customized", async () => {
+		const streams = await loadCliproxyCodexStreams(["cpa-responses", "cliproxyapi"]);
+		const captured: CapturedRequest[] = [];
+		await streams
+			.streamSimple(
+				{ ...claudeModel(), provider: "cpa-responses" },
+				{ messages: [userMessage("hello world")] },
+				{ apiKey: "sk-test", fetch: cannedAnthropicFetch(captured as any) },
+			)
+			.result();
+
+		expect(captured[0].url).toBe("http://127.0.0.1:8317/v1/messages?beta=true");
+		expect(captured[0].body.system[0].text).toMatch(/^x-anthropic-billing-header:/);
+	});
+
 });

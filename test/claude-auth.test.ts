@@ -1,6 +1,7 @@
 import type { Api, Model } from "@earendil-works/pi-ai";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { shapeCliProxyClaudePayload } from "../extensions/claude-auth.ts";
+import { _resetShapingWarnings } from "../extensions/system-prompt-shaping.ts";
 
 function model(provider: string, id: string): Model<Api> {
 	return { provider, id } as Model<Api>;
@@ -10,7 +11,7 @@ const PI_DOCS_UPDATE =
 	'Updated system prompt section "docs":\n\n<docs>\nPi documentation (read only when the user asks about the harness itself.\n</docs>';
 
 describe("CLIProxyAPI Claude Messages request shaping", () => {
-	it("adds the billing identity as the first system block only for CLIProxyAPI Claude models", () => {
+	it("adds the billing identity as the first system block only for Claude models, whatever the provider id", () => {
 		const request = { system: "system prompt", messages: [{ role: "user", content: "hello world" }] };
 		const shaped = shapeCliProxyClaudePayload(request, model("cliproxyapi", "vendor/Claude-Sonnet"));
 		const system = shaped.system as Array<{ type: string; text: string }>;
@@ -20,7 +21,7 @@ describe("CLIProxyAPI Claude Messages request shaping", () => {
 		expect(system[0].text).toContain("cc_entrypoint=sdk-cli;");
 		expect(system[1]).toEqual({ type: "text", text: "system prompt" });
 		expect(shaped.messages).toBe(request.messages);
-		expect(shapeCliProxyClaudePayload(request, model("other", "claude-sonnet"))).toBe(request);
+		expect(shapeCliProxyClaudePayload(request, model("cpa-responses", "claude-sonnet")).system).toEqual(system);
 		expect(shapeCliProxyClaudePayload(request, model("cliproxyapi", "gpt-5"))).toBe(request);
 	});
 
@@ -60,6 +61,24 @@ describe("CLIProxyAPI Claude Messages request shaping", () => {
 		expect(shapedSystem).not.toContain("Pi documentation (read only");
 		expect(shapedSystem).toContain("Environment context you are running in:");
 		expect(shapedSystem).toContain("User-provided context remains intact.");
+	});
+
+	it("warns once when Pi's own prompt opens with an unknown preamble", () => {
+		const prompt =
+			"A reworded preamble.\n\n<tools>\n- read: Read\n</tools>\n\n<rules>\n- Be concise\n</rules>\n\n<docs>\nDocs\n</docs>";
+		const request = { system: prompt, messages: [{ role: "user", content: "hello" }] };
+		_resetShapingWarnings();
+		const stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+		try {
+			const shaped = shapeCliProxyClaudePayload(request, model("cliproxyapi", "claude"));
+			shapeCliProxyClaudePayload(request, model("cliproxyapi", "claude"));
+			expect((shaped.system as unknown[])[1]).toEqual({ type: "text", text: prompt });
+			expect(stderr).toHaveBeenCalledTimes(1);
+			expect(stderr).toHaveBeenCalledWith(expect.stringContaining("PI_DEFAULT_PROMPT_PREFIXES"));
+		} finally {
+			stderr.mockRestore();
+			_resetShapingWarnings();
+		}
 	});
 
 	it("still shapes updates when the system already contains a billing header", () => {
